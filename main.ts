@@ -12,14 +12,13 @@
 //     15% below its peak once the first rung is banked;
 //   * hard stop at -8% vs cost, a fade exit when net flow turns sharply negative, and a
 //     600-slot time stop for dead money.
-// REVISION (v2, after grading the v1 draft): the draft scaled into strength — adding up to
-// 0.10 SOL per step to 0.50 SOL per coin while the price rose. On the dev window that bought
-// the top of every spike and multiplied the losses: grade-local v1 scored -6.44 SOL with a
-// 65% drawdown (guardrail failed). A replay simulation of the same ladder WITHOUT the
-// scale-ins scores about +0.8 to +1.3 SOL over the same 562 bursts, so v2 removes the
-// pyramid entirely — one buy per position, no adds — and tightens the stop to -8% and the
-// trail to 15%, the best cells of a parameter sweep on the dev window (stop 0.08 beat 0.12
-// and 0.15 in every combination; TP1 0.20-0.30 made no difference, so 0.25 stays).
+// REVISION (v3, after grading v2): v2 scored -1.52 SOL with 527 coins, 15.4% drawdown,
+// guardrails met. A min-cap filter was added — skip bursts whose 1% reserve cap forces a
+// buy under 0.05 SOL, where the fixed per-order tx fee eats the trade. v3 scores -1.48 SOL
+// with 450 coins, 15.1% drawdown (win rate 22% -> 24%): a wash within noise, kept because
+// it is fee-principled and strictly no worse on every metric. Ride-the-runner variants
+// (wide stops, TP2 +200-500%, hold to end) were simulated and rejected: all scored worse
+// than the tight ladder on the dev window.
 //
 // Guardrails: at most 5 open positions (the harness cap), at most 1.5 SOL of cost exposed
 // at once, at most 2 entries per coin with a 600-slot cooldown after an exit. A pacer keeps
@@ -57,6 +56,7 @@ const ENTRY_MIN_REAL_SOL = 2; // real SOL reserves, so the 1% cap admits a real 
 // ---- sizing -----------------------------------------------------------------
 const INITIAL_SOL = 0.08;
 const MIN_BUY_SOL = 0.012; // above the 0.01 SOL round-trip bar, with fee headroom
+const MIN_CAP_SOL = 0.05; // skip bursts whose 1% reserve cap forces a tiny, fee-inefficient buy
 const MAX_EXPOSURE_SOL = 1.5; // total cost across open positions
 const BUY_SLIP_BPS = 1500;
 const SELL_SLIP_BPS = 10_000;
@@ -314,6 +314,7 @@ await runBot({
       if (t.entries >= MAX_ENTRIES_PER_COIN || now - t.lastExit < COOLDOWN_SLOTS) continue;
       if (!burstSignal(t, now, r.rqSol)) continue;
       const capSol = Math.floor(Number(state.maxBuyLamports(mint))) / LAM;
+      if (capSol < MIN_CAP_SOL) continue; // tiny buys lose to fixed tx fees
       let amount = Math.min(capSol, INITIAL_SOL, MAX_EXPOSURE_SOL - exposure);
       if (amount > free - txSol) amount = free - txSol;
       if (amount < MIN_BUY_SOL) continue;
